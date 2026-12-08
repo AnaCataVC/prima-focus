@@ -68,4 +68,19 @@ object SharedTimeUtils {
             }
         }
     }
+
+    fun resolveRelativeDate(
+        dateStr: String?,
+        today: java.time.LocalDate = java.time.LocalDate.now()
+    ): String? {
+        if (dateStr == null) return null
+        return when (dateStr) {
+            "Hoy" -> today.toString()
+            "Mañana" -> today.plusDays(1).toString()
+            "El siguiente lunes" -> today.with(
+                java.time.temporal.TemporalAdjusters.next(java.time.DayOfWeek.MONDAY)
+            ).toString()
+            else -> dateStr
+        }
+    }
 }

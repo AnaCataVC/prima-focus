@@ -211,4 +211,14 @@ class SharedCoreEngineTest {
         assertEquals(tied, SyncMergeEngine.resolveSettings(local, "dev-a", tied, "dev-b"))
         assertNull(SyncMergeEngine.resolveSettings(tied, "dev-b", local, "dev-a"))
     }
+
+    @Test
+    fun timeUtils_resolveRelativeDate_anchorsRelativeLabelsToIsoDates() {
+        val monday = LocalDate.of(2026, 9, 21) // Monday
+        assertEquals("2026-09-21", SharedTimeUtils.resolveRelativeDate("Hoy", monday))
+        assertEquals("2026-09-22", SharedTimeUtils.resolveRelativeDate("Mañana", monday))
+        assertEquals("2026-09-28", SharedTimeUtils.resolveRelativeDate("El siguiente lunes", monday))
+        assertEquals("2026-10-01", SharedTimeUtils.resolveRelativeDate("2026-10-01", monday))
+        assertNull(SharedTimeUtils.resolveRelativeDate(null, monday))
+    }
 }

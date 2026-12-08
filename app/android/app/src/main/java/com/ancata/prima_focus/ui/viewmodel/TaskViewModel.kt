@@ -30,6 +30,7 @@ import com.ancata.prima_focus.sync.SyncDataPayload
 import com.ancata.prima_focus.core.sync.SyncMergeEngine
 import com.ancata.prima_focus.data.prefs.UserPreferences
 import com.ancata.prima_focus.domain.TaskCompletionUseCase
+import com.ancata.prima_focus.domain.reconcileRecurringTasks
 import com.ancata.prima_focus.core.utils.LongPendingCelebrationCalculator
 import com.ancata.prima_focus.widget.WidgetUpdater
 import kotlinx.coroutines.withContext
@@ -308,6 +309,9 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             val thirtyDaysAgo = System.currentTimeMillis() - (30L * 24 * 60 * 60 * 1000L)
             taskDao.purgeOldTombstones(thirtyDaysAgo)
             sessionDao.purgeOldTombstones(thirtyDaysAgo)
+            if (reconcileRecurringTasks(taskDao, preferences.skipMissedOccurrences, priorityEngine)) {
+                updateWidgets()
+            }
         }
         viewModelScope.launch {
             taskDao.getPendingTasksOrderedByPriority().collectLatest { tasks ->
@@ -350,6 +354,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
         val newTaskId = UUID.randomUUID().toString()
         // If recurring, use the taskId as the group anchor for this series
         val groupId = if (recurrence != null) newTaskId else null
+        val normalizedDate = if (recurrence != null) TimeUtils.resolveRelativeDate(date) else date
         val newTask = TaskEntity(
             taskId = newTaskId,
             title = title,
@@ -357,7 +362,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             category = category,
             subcategory = subcategory,
             categoryWeight = weight,
-            date = date,
+            date = normalizedDate,
             time = null,
             estimatedMinutes = estimatedMinutes,
             isProject = false,
@@ -575,13 +580,14 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateTask(task: TaskEntity) {
         viewModelScope.launch(Dispatchers.IO) {
+            val normalizedDate = if (task.recurrence != null) TimeUtils.resolveRelativeDate(task.date) else task.date
             // If the task now has a recurrence and no groupId yet, assign one
             val withGroup = if (task.recurrence != null && task.recurrenceGroupId == null) {
-                task.copy(recurrenceGroupId = task.taskId)
+                task.copy(date = normalizedDate, recurrenceGroupId = task.taskId)
             } else if (task.recurrence == null) {
                 task.copy(recurrenceGroupId = null, missedPolicy = null)
             } else {
-                task
+                task.copy(date = normalizedDate)
             }
             val finalTask = priorityEngine.calculatePriority(
                 withGroup.copy(
@@ -622,6 +628,7 @@ class TaskViewModel(application: Application) : AndroidViewModel(application) {
             remote = payload.settings,
             remoteDeviceId = payload.deviceId
         )?.let { preferences.applySyncedSettings(it) }
+        reconcileRecurringTasks(taskDao, preferences.skipMissedOccurrences, priorityEngine)
         updateWidgets()
         Log.d("TaskViewModel", "P2P Merge completed: $taskResult, $updatedSessionsCount sessions updated")
         "Sincronización exitosa · Recibidas ${taskResult.received} · actualizadas ${taskResult.updated} · nuevas ${taskResult.inserted}"

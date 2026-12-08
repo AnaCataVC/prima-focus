@@ -4,7 +4,9 @@ import com.ancata.prima_focus.data.local.dao.SessionDao
 import com.ancata.prima_focus.data.local.dao.TaskDao
 import com.ancata.prima_focus.data.local.entity.SessionEntity
 import com.ancata.prima_focus.data.local.entity.TaskEntity
+import com.ancata.prima_focus.domain.PriorityEngine
 import com.ancata.prima_focus.domain.TaskCompletionUseCase
+import com.ancata.prima_focus.domain.reconcileRecurringTasks
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -60,8 +62,14 @@ class TaskCompletionUseCaseTest {
             spawnedNextTask = next
         }
         override fun restoreTasksAtomic(tasks: List<TaskEntity>, clearExisting: Boolean) {}
-        override fun getCompletedRecurringTasks(): List<TaskEntity> = emptyList()
-        override fun hasPendingInGroup(groupId: String): Boolean = false
+        override fun getCompletedRecurringTasks(): List<TaskEntity> =
+            tasks.values.filter { it.status == "completed" && !it.isDeleted && it.recurrence != null }
+        override fun hasPendingInGroup(groupId: String): Boolean =
+            tasks.values.any {
+                it.recurrenceGroupId == groupId &&
+                    (it.status == "pending" || it.status == "in_progress") &&
+                    !it.isDeleted
+            }
     }
 
     private class FakeSessionDao : SessionDao {
@@ -394,5 +402,90 @@ class TaskCompletionUseCaseTest {
         assertTrue(taskDao.getTaskById("local-random-id")!!.isDeleted)
         assertFalse(taskDao.getTaskById("remote-random-id")!!.isDeleted)
         assertEquals(1, taskDao.getPendingTasksListNowBlocking().size)
+    }
+
+    @Test
+    fun `reconcileRecurringTasks dismisses overdue SKIP task and spawns today occurrence`() {
+        val taskDao = FakeTaskDao()
+        val today = java.time.LocalDate.of(2026, 9, 25)
+        taskDao.insertTask(medicationTask(date = "2026-09-22"))
+
+        val changed = reconcileRecurringTasks(
+            taskDao = taskDao,
+            skipMissedByDefault = true,
+            priorityEngine = PriorityEngine(),
+            today = today,
+            now = 5000L
+        )
+
+        assertTrue(changed)
+        assertTrue(taskDao.getTaskById("med_1")!!.isDeleted)
+        val pending = taskDao.getPendingTasksListNowBlocking()
+        assertEquals(1, pending.size)
+        assertEquals("2026-09-25", pending.first().date)
+        assertEquals("med_1", pending.first().recurrenceGroupId)
+    }
+
+    @Test
+    fun `reconcileRecurringTasks keeps overdue ACCUMULATE task intact`() {
+        val taskDao = FakeTaskDao()
+        val today = java.time.LocalDate.of(2026, 9, 25)
+        taskDao.insertTask(medicationTask(date = "2026-09-22", missedPolicy = "ACCUMULATE"))
+
+        val changed = reconcileRecurringTasks(
+            taskDao = taskDao,
+            skipMissedByDefault = true,
+            priorityEngine = PriorityEngine(),
+            today = today,
+            now = 5000L
+        )
+
+        assertFalse(changed)
+        assertFalse(taskDao.getTaskById("med_1")!!.isDeleted)
+        assertEquals(1, taskDao.getPendingTasksListNowBlocking().size)
+    }
+
+    @Test
+    fun `reconcileRecurringTasks dismisses overdue task without duplicating when current occurrence already exists`() {
+        val taskDao = FakeTaskDao()
+        val today = java.time.LocalDate.of(2026, 9, 25)
+        taskDao.insertTask(medicationTask(date = "2026-09-22"))
+        taskDao.insertTask(medicationTask(date = "2026-09-25").copy(taskId = "med_today"))
+
+        val changed = reconcileRecurringTasks(
+            taskDao = taskDao,
+            skipMissedByDefault = true,
+            priorityEngine = PriorityEngine(),
+            today = today,
+            now = 5000L
+        )
+
+        assertTrue(changed)
+        assertTrue(taskDao.getTaskById("med_1")!!.isDeleted)
+        val pending = taskDao.getPendingTasksListNowBlocking()
+        assertEquals(listOf("med_today"), pending.map { it.taskId })
+    }
+
+    @Test
+    fun `reconcileRecurringTasks collapses multiple overdue occurrences of same group into one current task`() {
+        val taskDao = FakeTaskDao()
+        val today = java.time.LocalDate.of(2026, 9, 25)
+        taskDao.insertTask(medicationTask(date = "2026-09-20").copy(taskId = "med_old_1"))
+        taskDao.insertTask(medicationTask(date = "2026-09-22").copy(taskId = "med_old_2"))
+
+        val changed = reconcileRecurringTasks(
+            taskDao = taskDao,
+            skipMissedByDefault = true,
+            priorityEngine = PriorityEngine(),
+            today = today,
+            now = 5000L
+        )
+
+        assertTrue(changed)
+        assertTrue(taskDao.getTaskById("med_old_1")!!.isDeleted)
+        assertTrue(taskDao.getTaskById("med_old_2")!!.isDeleted)
+        val pending = taskDao.getPendingTasksListNowBlocking()
+        assertEquals(1, pending.size)
+        assertEquals("2026-09-25", pending.first().date)
     }
 }
