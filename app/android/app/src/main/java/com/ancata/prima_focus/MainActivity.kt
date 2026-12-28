@@ -51,6 +51,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import android.widget.Toast
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.ancata.prima_focus.data.prefs.UserPreferences
+import com.ancata.prima_focus.data.update.GitHubUpdateChecker
+import com.ancata.prima_focus.data.update.UpdateCheckResult
+import com.ancata.prima_focus.data.update.UpdateInfo
+import com.ancata.prima_focus.ui.components.UpdateAvailableDialog
 class MainActivity : ComponentActivity() {
 
     private val pendingIntentAction = MutableStateFlow<Intent?>(null)
@@ -176,6 +180,33 @@ fun MainApp(
     }
     val pendingConnection by viewModel.p2pSyncManager.pendingConnection.collectAsState()
     val celebrationEvent by viewModel.celebrationEvent.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        val result = GitHubUpdateChecker.checkForUpdate(
+            context = context,
+            owner = "AnaCataVC",
+            repo = "prima-focus",
+            force = false
+        )
+        if (result is UpdateCheckResult.Available &&
+            !GitHubUpdateChecker.isVersionDismissed(context, result.info.latestVersion)
+        ) {
+            availableUpdate = result.info
+        }
+    }
+
+    availableUpdate?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            onDismissLater = {
+                GitHubUpdateChecker.dismissVersion(context, info.latestVersion)
+                availableUpdate = null
+            },
+            onDownloaded = { availableUpdate = null }
+        )
+    }
 
     LaunchedEffect(navigateToTimer) {
         navigateToTimer?.let { intent ->

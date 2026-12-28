@@ -19,14 +19,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ancata.prima_focus.R
 import com.ancata.prima_focus.data.prefs.ThemeMode
+import com.ancata.prima_focus.data.update.GitHubUpdateChecker
+import com.ancata.prima_focus.data.update.UpdateCheckResult
+import com.ancata.prima_focus.data.update.UpdateInfo
 import com.ancata.prima_focus.ui.components.EmojiPickerDialog
+import com.ancata.prima_focus.ui.components.UpdateAvailableDialog
 import com.ancata.prima_focus.ui.theme.LocalPremiumGlows
 import com.ancata.prima_focus.ui.viewmodel.BackupRestoreState
 import com.ancata.prima_focus.ui.viewmodel.TaskViewModel
+import kotlinx.coroutines.launch
 
 /** Every control applies its change immediately; there is no save step. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -559,6 +566,75 @@ fun SettingsScreen(viewModel: TaskViewModel) {
                     ) {
                         Text("Detener Sincronización", fontSize = 12.sp, color = textColor.copy(alpha = 0.8f))
                     }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            // ==================== UPDATES ====================
+            val scope = rememberCoroutineScope()
+            val installedVersion = remember { GitHubUpdateChecker.getInstalledVersionName(context) ?: "?" }
+            var isCheckingUpdate by remember { mutableStateOf(false) }
+            var updateStatusMessage by remember { mutableStateOf<String?>(null) }
+            var availableUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+
+            availableUpdate?.let { info ->
+                UpdateAvailableDialog(
+                    info = info,
+                    onDismissLater = {
+                        GitHubUpdateChecker.dismissVersion(context, info.latestVersion)
+                        availableUpdate = null
+                    },
+                    onDownloaded = { availableUpdate = null }
+                )
+            }
+
+            Column(modifier = glassModifier) {
+                SectionTitle(stringResource(R.string.update_card_title))
+                Text(
+                    text = stringResource(R.string.update_current_version, installedVersion),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = textColor,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+                SectionHint(updateStatusMessage ?: stringResource(R.string.update_privacy_note))
+                Button(
+                    enabled = !isCheckingUpdate,
+                    onClick = {
+                        scope.launch {
+                            isCheckingUpdate = true
+                            updateStatusMessage = null
+                            when (
+                                val result = GitHubUpdateChecker.checkForUpdate(
+                                    context = context,
+                                    owner = "AnaCataVC",
+                                    repo = "prima-focus",
+                                    force = true
+                                )
+                            ) {
+                                is UpdateCheckResult.Available -> availableUpdate = result.info
+                                is UpdateCheckResult.UpToDate -> {
+                                    updateStatusMessage = context.getString(R.string.update_up_to_date)
+                                }
+                                is UpdateCheckResult.Error -> {
+                                    updateStatusMessage = context.getString(R.string.update_check_failed)
+                                }
+                                is UpdateCheckResult.SkippedCooldown -> Unit
+                            }
+                            isCheckingUpdate = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = glows.primaryAccent)
+                ) {
+                    Text(
+                        text = if (isCheckingUpdate) {
+                            stringResource(R.string.update_checking)
+                        } else {
+                            stringResource(R.string.update_check_button)
+                        },
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
                 }
             }
 
